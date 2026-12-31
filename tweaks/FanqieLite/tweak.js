@@ -274,7 +274,8 @@ function fixCustomTabBar(labels) {
 // (found in the v1.0.3 bottom diagnostic), laid over the CYLTabBar whose
 // buttons actually receive taps. Hide the unwanted text buttons and align
 // the rest onto the CYL buttons' frames so look and tap area match.
-let ssOriginalOrder = [];
+// Device-confirmed original tab order (selidx log: 书架 tap = index 3).
+const SS_ORIGINAL_ORDER = ["书城", "短剧", "福利", "书架", "我的"];
 function fixSSTabBar() {
   const hidden = hiddenTitles();
   if (!hidden.size) return;
@@ -286,11 +287,6 @@ function fixSSTabBar() {
     if (KNOWN_TABS.includes(t)) return t;
     return labelTextsIn(b, 3).find(x => KNOWN_TABS.includes(x)) || t;
   };
-  // Original tab order by frame x (device: 书城/短剧/福利/书架/我的, so
-  // 书架's original index is 3, not 2 - learned from selidx log).
-  ssOriginalOrder = [...buttons]
-    .sort((a, b) => frameOf(a)[0] - frameOf(b)[0])
-    .map(titleOfButton);
   const visible = [];
   for (const b of buttons) {
     if (hidden.has(titleOfButton(b))) hide(b);
@@ -373,18 +369,13 @@ hook("SSTabBarTextButton", "sendActionsForControlEvents:", (self, orig, events) 
 // CYL buttons receive no taps (v1.0.7), so tap-driven calls are SST's.
 hook("UITabBarController", "setSelectedIndex:", (self, orig, idx) => {
   if (internalSelect) { orig(idx); return; }
-  const title = ssOriginalOrder[idx];
+  const title = SS_ORIGINAL_ORDER[idx];
   if (!title) { orig(idx); return; }
   if (hiddenTitles().has(title)) {
     log("FanqieLite: selidx " + idx + " (" + title + ") swallowed");
     return;
   }
-  let target = KNOWN_TABS.filter(t => !hiddenTitles().has(t)).indexOf(title);
-  const vcs = safe(() => self.viewControllers(), null);
-  if (Array.isArray(vcs)) {
-    const found = vcs.findIndex(vc => tabTitleOfVC(vc) === title);
-    if (found >= 0) target = found;
-  }
+  const target = SS_ORIGINAL_ORDER.filter(t => !hiddenTitles().has(t)).indexOf(title);
   log("FanqieLite: selidx " + idx + " (" + title + ") -> " + target);
   if (target >= 0) orig(target);
 });
