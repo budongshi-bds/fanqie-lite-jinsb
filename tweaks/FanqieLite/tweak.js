@@ -589,6 +589,17 @@ function hideMyPageExtras(labels) {
   };
   for (const root of safe(() => views("UIWindow"), [])) walk(root, 12);
   for (const o of cands) {
+    // 书城 page float is a plain UIButton@338,702,36,44 inside an
+    // SSTouchIgoringView wrapper (device log); hide the wrapper.
+    if (clsName(o) === "UIButton") {
+      const parent = superviewOf(o);
+      const target = parent && /SSTouchIgoringView/.test(clsName(parent)) ? parent : o;
+      if (!isHidden(target)) {
+        hide(target);
+        log("FanqieLite: hid float " + clsName(target) + " (UIButton)");
+      }
+      continue;
+    }
     if (/Float|Suspend|Ball|Drag|Entrance/i.test(clsName(o))) {
       hide(o);
       if (!floatLogged) { floatLogged = true; log("FanqieLite: hid float " + clsName(o)); }
