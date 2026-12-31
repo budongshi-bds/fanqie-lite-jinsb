@@ -148,7 +148,7 @@ function fixTabBarButtons() {
       if (depth < 0 || !o) return;
       const f = frameOf(o);
       const label = trim(a11yOf(o)) || (clsName(o) === "UILabel" ? trim(textOf(o)) : "");
-      if (!barDiagnosed && diag.length < 80)
+      if (!barDiagnosed && diag.length < 40 && (label || /Button|Tab/i.test(clsName(o))))
         diag.push(clsName(o) + (f ? "@" + f.map(n => Math.round(n)).join(",") : "") + (label ? ":" + label : ""));
       if (hidden.has(label) && o !== bar) {
         // Climb to the button: parent is a wide container (group view / bar).
@@ -357,19 +357,36 @@ function apply() {
         " adSDK=" + (presentAdClasses.join(",") || "none-found") +
         " hiding=" + [...hiddenTitles()].join("/"));
   }
-  // No known ad SDK class in this build: once, ~12s in, list the view class
-  // names that look ad-related, so the next version can target them by name.
-  if (tick === 9 && !presentAdClasses.length) {
-    const found = new Set();
-    const all = safe(() => views("UIView"), []);
-    for (const v of all.slice(0, 1500)) {
-      const name = clsName(v);
-      if (/(^|[^a-z])Ad|Splash|Banner|Promo|Interstitial|RewardVideo/i.test(name) &&
-          !/Reader|Download|Header|Shadow|Adapter|Loading|Badge/i.test(name)) found.add(name);
-      if (found.size >= 60) break;
+  // Once, ~12s in: report which tab buttons are still visible, and walk the
+  // real view hierarchy (views("UIView") only returns exact-class matches,
+  // 30 of them on device) listing ad-looking class names for the next version.
+  if (tick === 9) {
+    const visible = [];
+    for (const bar of views("UITabBar")) {
+      const walkBar = (o, depth) => {
+        if (depth < 0 || !o) return;
+        const label = trim(a11yOf(o));
+        if (KNOWN_TABS.includes(label) && !isHidden(o) && !visible.includes(label)) visible.push(label);
+        for (const sub of subviewsOf(o)) walkBar(sub, depth - 1);
+      };
+      walkBar(bar, 5);
     }
-    log("FanqieLite: adlike scanned=" + Math.min(all.length, 1500) +
-        " classes=" + ([...found].join(",") || "none"));
+    log("FanqieLite: visibleTabs=" + (visible.join("/") || "none-found"));
+    if (!presentAdClasses.length) {
+      const found = new Set();
+      let visited = 0;
+      const walk = (o, depth) => {
+        if (depth < 0 || !o || visited >= 3000) return;
+        visited++;
+        const name = clsName(o);
+        if (/(^|[^a-z])Ad|Splash|Banner|Promo|Interstitial|RewardVideo/i.test(name) &&
+            !/Reader|Download|Header|Shadow|Adapter|Loading|Badge/i.test(name)) found.add(name);
+        for (const sub of subviewsOf(o)) walk(sub, depth - 1);
+      };
+      for (const root of safe(() => views("UIWindow"), [])) walk(root, 14);
+      log("FanqieLite: adlike visited=" + visited +
+          " classes=" + ([...found].slice(0, 60).join(",") || "none"));
+    }
   }
 }
 function applyPrefs() {
