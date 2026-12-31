@@ -1,0 +1,309 @@
+// 番茄净化 Lite - jinsb app tweak for 番茄小说 (com.dragon.read)
+//
+// What it does:
+//   - Bottom bar: hides the 短剧 / 福利(赚钱) tabs (plus any titles you add),
+//     and re-lays-out the remaining tabs so there is no empty slot.
+//     Works on a standard UITabBarController/UITabBar and on a custom bar
+//     (found by the tab labels near the bottom of the screen).
+//   - Ads: stops the known ad SDKs (Pangle/BU, GDT, ABU mediation, ...) from
+//     loading splash/banner ads, hides ad views that still appear, hides
+//     feed cards carrying an exact 「广告」 badge, and taps 开屏「跳过」.
+//   - Rewarded ads (主动看视频领奖励) are deliberately NOT touched.
+//
+// It does not replace network-level blocking: keep your Surge 番茄 module on.
+// Injection lasts until 番茄小说 is closed; inject again on the next cold start.
+//
+// If a tab or an ad survives, turn on nothing new - just send back the jinsb
+// log line starting with "FanqieLite:"; it lists the tab titles and ad SDK
+// classes actually present, which is what a v2 needs.
+
+"use strict";
+
+// ---------- small safe helpers (every message can throw across the bridge) ----------
+const safe = (fn, fb) => { try { const v = fn(); return v === undefined ? fb : v; } catch (e) { return fb; } };
+const clsName = o => safe(() => String(o.class()), "");
+const textOf = o => safe(() => { const t = o.text(); return t == null ? "" : String(t); }, "");
+const titleOf = o => safe(() => { const t = o.title(); return t == null ? "" : String(t); }, "");
+const frameOf = o => safe(() => o.frame(), null);
+const subviewsOf = o => safe(() => o.subviews() || [], []);
+const superviewOf = o => safe(() => o.superview(), null);
+const isHidden = o => safe(() => !!o.isHidden(), false);
+const keyOf = o => safe(() => String(o), "");
+const trim = s => String(s == null ? "" : s).trim();
+
+// Frame in window coordinates (nil view = window), falling back to local frame.
+function windowRect(o) {
+  const r = safe(() => o.convertRect_toView_(o.bounds(), null), null);
+  return Array.isArray(r) && r.length === 4 ? r : frameOf(o);
+}
+
+// ---------- settings ----------
+function hiddenTitles() {
+  const set = new Set();
+  if (pref("hideShortDrama")) { set.add("短剧"); set.add("漫剧"); }
+  if (pref("hideWelfare")) { set.add("福利"); set.add("赚钱"); }
+  for (const t of String(pref("hiddenTabs") || "").split(/[,，、]/)) {
+    const s = trim(t); if (s) set.add(s);
+  }
+  return set;
+}
+const KNOWN_TABS = ["书城", "短剧", "漫剧", "书架", "福利", "赚钱", "我的", "听书", "发现", "首页", "推荐", "圈子"];
+
+// ---------- remember what we touched, so switching off puts it back ----------
+const touched = new Map(); // key -> {obj, frame, hidden}
+function remember(o) {
+  const k = keyOf(o);
+  if (k && !touched.has(k)) touched.set(k, { obj: o, frame: frameOf(o), hidden: isHidden(o) });
+}
+function hide(o) { remember(o); safe(() => o.setHidden_(true)); }
+function restoreAll() {
+  for (const rec of touched.values()) {
+    safe(() => rec.obj.setHidden_(rec.hidden));
+    if (rec.frame) safe(() => rec.obj.setFrame_(rec.frame));
+  }
+  touched.clear();
+}
+
+// ---------- bottom bar, standard UIKit path ----------
+function tabTitleOfVC(vc) {
+  const item = safe(() => vc.tabBarItem(), null);
+  return trim(item ? titleOf(item) : "") || trim(titleOf(vc));
+}
+function filterVCs(vcs) {
+  if (!Array.isArray(vcs) || !vcs.length) return vcs;
+  const hidden = hiddenTitles();
+  if (!hidden.size) return vcs;
+  const kept = vcs.filter(vc => !hidden.has(tabTitleOfVC(vc)));
+  return kept.length ? kept : vcs;
+}
+function filterItems(items) {
+  if (!Array.isArray(items) || !items.length) return items;
+  const hidden = hiddenTitles();
+  if (!hidden.size) return items;
+  const kept = items.filter(it => !hidden.has(trim(titleOf(it))));
+  return kept.length ? kept : items;
+}
+hook("UITabBarController", "setViewControllers:animated:",
+  (self, orig, vcs, animated) => orig(filterVCs(vcs), animated));
+hook("UITabBarController", "setViewControllers:",
+  (self, orig, vcs) => orig(filterVCs(vcs)));
+hook("UITabBar", "setItems:animated:",
+  (self, orig, items, animated) => orig(filterItems(items), animated));
+hook("UITabBar", "setItems:",
+  (self, orig, items) => orig(filterItems(items)));
+
+// The bar was built before injection: find its controller and re-set a
+// filtered list once (after filtering there is nothing hidden left to do).
+function fixStandardTabBar() {
+  if (!hiddenTitles().size) return;
+  for (const bar of views("UITabBar")) {
+    let r = safe(() => bar.nextResponder(), null);
+    for (let depth = 0; r && depth < 8; depth++) {
+      const vcs = safe(() => r.viewControllers(), null);
+      if (Array.isArray(vcs) && vcs.length) {
+        const kept = filterVCs(vcs);
+        if (kept.length !== vcs.length) {
+          safe(() => r.setViewControllers_animated_(kept, false));
+          log("FanqieLite: tabs now " + kept.map(tabTitleOfVC).join("/"));
+        }
+        break;
+      }
+      r = safe(() => r.nextResponder(), null);
+    }
+  }
+}
+
+// ---------- bottom bar, custom-bar path (by tab label) ----------
+function labelTextsIn(o, depth) {
+  const out = [];
+  if (depth < 0 || !o) return out;
+  if (clsName(o) === "UILabel") { const t = trim(textOf(o)); if (t) out.push(t); }
+  for (const sub of subviewsOf(o)) out.push(...labelTextsIn(sub, depth - 1));
+  return out;
+}
+function isTabButton(o) {
+  return labelTextsIn(o, 3).some(t => KNOWN_TABS.includes(t));
+}
+function relayoutBar(bar) {
+  const bf = frameOf(bar);
+  if (!bf) return;
+  const kids = subviewsOf(bar)
+    .filter(k => !isHidden(k))
+    .filter(k => { const f = frameOf(k); return f && f[2] >= 28 && f[2] <= device.width * 0.5 && f[3] >= 28; })
+    .filter(k => !/Background|Indicator|Glass|Pill|Selection|Highlight|Separator/i.test(clsName(k)))
+    .filter(isTabButton)
+    .sort((a, b) => frameOf(a)[0] - frameOf(b)[0]);
+  if (kids.length < 2) return;
+  const slot = bf[2] / kids.length;
+  kids.forEach((k, i) => {
+    const f = frameOf(k);
+    if (!f) return;
+    remember(k);
+    safe(() => k.setFrame_([Math.round(slot * i), f[1], Math.round(slot), f[3]]));
+  });
+}
+function hideBadgesIn(bar) {
+  const walk = (o, depth) => {
+    if (depth < 0) return;
+    const f = frameOf(o);
+    if (f && f[2] >= 4 && f[2] <= 14 && f[3] >= 4 && f[3] <= 14 &&
+        /Badge|Dot|RedPoint|Unread/i.test(clsName(o))) hide(o);
+    for (const sub of subviewsOf(o)) walk(sub, depth - 1);
+  };
+  walk(bar, 3);
+}
+function fixCustomTabBar(labels) {
+  const hidden = hiddenTitles();
+  if (!hidden.size && !pref("hideBadge")) return;
+  const bars = new Set();
+  for (const label of labels) {
+    const t = trim(textOf(label));
+    if (!KNOWN_TABS.includes(t)) continue;
+    const rect = windowRect(label);
+    if (!rect || rect[1] < device.height - 170) continue; // only the bottom bar
+    // Climb from the label to the tab button (parent is the full-width bar).
+    let button = label;
+    for (let depth = 0; depth < 6; depth++) {
+      const parent = superviewOf(button);
+      if (!parent) break;
+      const pf = frameOf(parent);
+      if (!pf || pf[2] >= device.width * 0.6 || pf[3] > 140) break;
+      button = parent;
+    }
+    const bar = superviewOf(button);
+    const bf = bar && frameOf(bar);
+    if (bar && bf && bf[2] >= device.width * 0.6 && bf[3] <= 140) bars.add(bar);
+    if (hidden.has(t) && button !== label) hide(button);
+    else if (hidden.has(t)) hide(label);
+  }
+  for (const bar of bars) {
+    if (pref("hideBadge")) hideBadgesIn(bar);
+    relayoutBar(bar);
+  }
+}
+
+// ---------- ads: known SDK classes ----------
+const AD_VIEW_CLASSES = [
+  "BUSplashAdView", "BUNativeExpressSplashView", "BUNativeExpressBannerView",
+  "BUNativeExpressAdView", "BUNativeAdRelatedView",
+  "ABUSplashAdView", "ABUNativeExpressAdView", "ABUNativeExpressBannerView",
+  "GDTUnifiedBannerView", "GDTNativeExpressAdView",
+  "BaiduMobAdView", "WindBannerAdView", "WindNativeAdView",
+  "KSAdFeedView", "KSSplashAdView",
+];
+// [class, selector] pairs made to do nothing. Guarded by existence checks,
+// so a missing SDK or a renamed method is a no-op, not an error.
+// Rewarded-video classes are intentionally absent.
+const AD_LOAD_BLOCKERS = [
+  ["BUSplashAdView", "loadAdData"],
+  ["BUNativeExpressSplashView", "loadAdData"],
+  ["BUNativeExpressBannerView", "loadAdData"],
+  ["ABUSplashAd", "loadAdData"],
+  ["GDTUnifiedBannerView", "loadAdAndShow"],
+  ["GDTSplashAd", "loadAdAndShowInWindow:withBottomView:skipView:"],
+  ["GDTSplashAd", "loadAdAndShowInWindow:"],
+  ["GDTUnifiedInterstitialAd", "loadAd"],
+  ["BUNativeExpressFullscreenVideoAd", "loadAdData"],
+];
+const presentAdClasses = [];
+const loadBlockers = [];
+for (const name of AD_VIEW_CLASSES) if (cls(name)) presentAdClasses.push(name);
+for (const [name, sel] of AD_LOAD_BLOCKERS) {
+  const k = cls(name);
+  if (!k) continue;
+  if (!presentAdClasses.includes(name)) presentAdClasses.push(name);
+  if (safe(() => k.instancesRespondToSelector_(sel), false)) loadBlockers.push(always(name, sel, 0));
+}
+function hideAdViews() {
+  if (!pref("noAds")) return;
+  for (const name of presentAdClasses) {
+    for (const v of views(name)) if (!isHidden(v)) hide(v);
+  }
+}
+
+// ---------- ads: feed cards with an exact 「广告」 badge ----------
+function hideAdCards(labels) {
+  if (!pref("noAds") || !pref("hideAdCards")) return;
+  for (const label of labels) {
+    const t = trim(textOf(label));
+    if (t !== "广告" && !/^广告[·・|]/.test(t)) continue;
+    const rect = windowRect(label);
+    if (!rect || rect[2] > 90) continue; // a badge, not body text
+    let cur = label;
+    for (let depth = 0; depth < 8; depth++) {
+      const parent = superviewOf(cur);
+      if (!parent) break;
+      cur = parent;
+      const f = frameOf(cur);
+      if (!f) continue;
+      const looksLikeCard = /Cell|Card|Ad|Feed|Banner|Promo/i.test(clsName(cur));
+      const parentName = clsName(superviewOf(cur) || {});
+      const inList = /Collection|Table/.test(parentName);
+      if (f[2] >= device.width * 0.55 && f[3] >= 50 && f[3] <= 450 && (looksLikeCard || inList)) {
+        hide(cur);
+        break;
+      }
+      if (f[3] > 450) break; // climbed into the page itself; stop
+    }
+  }
+}
+
+// ---------- splash skip ----------
+const tappedAt = new Map();
+function autoSkip(labels) {
+  if (!pref("noAds") || !pref("autoSkip")) return;
+  const now = Date.now();
+  for (const label of labels) {
+    const t = trim(textOf(label));
+    if (t.length > 10 || !/跳过|Skip/i.test(t)) continue;
+    const rect = windowRect(label);
+    if (!rect || rect[1] > 240) continue; // splash skip sits near the top
+    let cur = label;
+    for (let depth = 0; depth < 5 && cur; depth++) {
+      if (/Button/i.test(clsName(cur)) &&
+          safe(() => cur.respondsToSelector_("sendActionsForControlEvents:"), false)) {
+        const k = keyOf(cur);
+        if (now - (tappedAt.get(k) || 0) > 5000) {
+          tappedAt.set(k, now);
+          safe(() => cur.sendActionsForControlEvents_(64)); // touchUpInside
+          log("FanqieLite: tapped 跳过");
+        }
+        break;
+      }
+      cur = superviewOf(cur);
+    }
+  }
+}
+
+// ---------- run ----------
+let tick = 0;
+let diagnosed = false;
+function apply() {
+  tick++;
+  const labels = safe(() => views("UILabel"), []);
+  safe(() => fixStandardTabBar());
+  safe(() => fixCustomTabBar(labels));
+  if (tick % 2 === 1) safe(() => hideAdViews()); // ad views: every other tick
+  safe(() => hideAdCards(labels));
+  safe(() => autoSkip(labels));
+  if (!diagnosed) {
+    diagnosed = true;
+    const tabs = [];
+    for (const label of labels) {
+      const t = trim(textOf(label));
+      const rect = windowRect(label);
+      if (KNOWN_TABS.includes(t) && rect && rect[1] >= device.height - 170 && !tabs.includes(t)) tabs.push(t);
+    }
+    log("FanqieLite: tabs=" + (tabs.join("/") || "none-found") +
+        " adSDK=" + (presentAdClasses.join(",") || "none-found") +
+        " hiding=" + [...hiddenTitles()].join("/"));
+  }
+}
+function applyPrefs() {
+  for (const turn of loadBlockers) safe(() => turn(!!pref("noAds")));
+}
+applyPrefs();
+apply();
+every(1.5, apply);
+onPrefs(() => { restoreAll(); applyPrefs(); apply(); });
+onSwitch(on => { if (on) { applyPrefs(); apply(); } else restoreAll(); });
