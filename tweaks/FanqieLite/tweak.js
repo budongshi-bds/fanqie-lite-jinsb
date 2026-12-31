@@ -34,6 +34,8 @@ const responds = (o, sel) => safe(() => !!o.respondsToSelector_(sel), false);
 // Tab titles on iOS 26 live in accessibilityLabel, not in a UILabel.
 const a11yOf = o => responds(o, "accessibilityLabel")
   ? safe(() => { const t = o.accessibilityLabel(); return t == null ? "" : String(t); }, "") : "";
+// Swift private Label classes are not UILabel; read text() from anything.
+const textOfAny = o => responds(o, "text") ? textOf(o) : "";
 
 // Frame in window coordinates (nil view = window), falling back to local frame.
 function windowRect(o) {
@@ -147,7 +149,7 @@ function fixTabBarButtons() {
     const walk = (o, depth) => {
       if (depth < 0 || !o) return;
       const f = frameOf(o);
-      const label = trim(a11yOf(o)) || (clsName(o) === "UILabel" ? trim(textOf(o)) : "");
+      const label = trim(a11yOf(o)) || trim(textOfAny(o));
       if (!barDiagnosed && diag.length < 40 && (label || /Button|Tab/i.test(clsName(o))))
         diag.push(clsName(o) + (f ? "@" + f.map(n => Math.round(n)).join(",") : "") + (label ? ":" + label : ""));
       if (hidden.has(label) && o !== bar) {
@@ -174,7 +176,7 @@ function fixTabBarButtons() {
 function labelTextsIn(o, depth) {
   const out = [];
   if (depth < 0 || !o) return out;
-  if (clsName(o) === "UILabel") { const t = trim(textOf(o)); if (t) out.push(t); }
+  { const t = trim(textOfAny(o)); if (t) out.push(t); }
   for (const sub of subviewsOf(o)) out.push(...labelTextsIn(sub, depth - 1));
   return out;
 }
@@ -210,12 +212,32 @@ function hideBadgesIn(bar) {
   };
   walk(bar, 3);
 }
+// views("UILabel") is capped and misses Swift label classes, so collect
+// bottom-area text nodes by walking the window hierarchy. On device the
+// whole hierarchy was 116 views; cap the walk anyway.
+function collectBottomNodes() {
+  const out = [];
+  let visited = 0;
+  const walk = (o, depth) => {
+    if (depth < 0 || !o || visited >= 3000) return;
+    visited++;
+    const t = trim(textOfAny(o)) || trim(a11yOf(o));
+    if (KNOWN_TABS.includes(t)) {
+      const rect = windowRect(o);
+      if (rect && rect[1] >= device.height - 180) out.push(o);
+    }
+    for (const sub of subviewsOf(o)) walk(sub, depth - 1);
+  };
+  for (const root of safe(() => views("UIWindow"), [])) walk(root, 14);
+  return out;
+}
 function fixCustomTabBar(labels) {
   const hidden = hiddenTitles();
   if (!hidden.size && !pref("hideBadge")) return;
   const bars = new Set();
-  for (const label of labels) {
-    const t = trim(textOf(label));
+  const nodes = [...labels, ...collectBottomNodes()];
+  for (const label of nodes) {
+    const t = trim(textOfAny(label)) || trim(a11yOf(label));
     if (!KNOWN_TABS.includes(t)) continue;
     const rect = windowRect(label);
     if (!rect || rect[1] < device.height - 170) continue; // only the bottom bar
@@ -365,7 +387,7 @@ function apply() {
     for (const bar of views("UITabBar")) {
       const walkBar = (o, depth) => {
         if (depth < 0 || !o) return;
-        const label = trim(a11yOf(o));
+        const label = trim(a11yOf(o)) || trim(textOfAny(o));
         if (KNOWN_TABS.includes(label) && !isHidden(o) && !visible.includes(label)) visible.push(label);
         for (const sub of subviewsOf(o)) walkBar(sub, depth - 1);
       };
@@ -387,6 +409,23 @@ function apply() {
       log("FanqieLite: adlike visited=" + visited +
           " classes=" + ([...found].slice(0, 60).join(",") || "none"));
     }
+    // What else lives at the bottom of the screen? On device the CYLTabBar
+    // already had only 3 buttons while all 5 tabs stayed visible, so a
+    // second visual bar must exist; name it.
+    const bottom = [];
+    let seen = 0;
+    const walkBottom = (o, depth) => {
+      if (depth < 0 || !o || seen >= 3000 || bottom.length >= 60) return;
+      seen++;
+      const rect = windowRect(o);
+      if (rect && rect[1] >= device.height - 180 && rect[3] <= 180 && rect[2] >= 60) {
+        const t = trim(textOfAny(o)) || trim(a11yOf(o));
+        bottom.push(clsName(o) + "@" + rect.map(n => Math.round(n)).join(",") + (t ? ":" + t : ""));
+      }
+      for (const sub of subviewsOf(o)) walkBottom(sub, depth - 1);
+    };
+    for (const root of safe(() => views("UIWindow"), [])) walkBottom(root, 14);
+    log("FanqieLite: bottom " + (bottom.join(" | ") || "none"));
   }
 }
 function applyPrefs() {
