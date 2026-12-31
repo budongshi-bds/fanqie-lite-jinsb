@@ -318,7 +318,10 @@ function fixSSTabBar() {
     let targetCenter;
     if (targets.length === visible.length) targetCenter = targets[i][0] + targets[i][2] / 2;
     else targetCenter = device.width * (i + 0.5) / visible.length;
-    const dx = Math.round(targetCenter - (rect[0] + rect[2] / 2));
+    // windowRect already includes the current transform; subtract it back
+    // out, otherwise each tick recomputes dx=0 and the bar oscillates.
+    const curTx = safe(() => b.transform()[4], 0) || 0;
+    const dx = Math.round(targetCenter - (rect[0] + rect[2] / 2 - curTx));
     safe(() => b.setTransform_([1, 0, 0, 1, dx, 0]));
     transformed.add(b);
     diag.push(titleOfButton(b) + " dx=" + dx +
