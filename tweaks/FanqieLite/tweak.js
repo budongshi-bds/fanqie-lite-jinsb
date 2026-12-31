@@ -30,6 +30,10 @@ const superviewOf = o => safe(() => o.superview(), null);
 const isHidden = o => safe(() => !!o.isHidden(), false);
 const keyOf = o => safe(() => String(o), "");
 const trim = s => String(s == null ? "" : s).trim();
+const responds = (o, sel) => safe(() => !!o.respondsToSelector_(sel), false);
+// Tab titles on iOS 26 live in accessibilityLabel, not in a UILabel.
+const a11yOf = o => responds(o, "accessibilityLabel")
+  ? safe(() => { const t = o.accessibilityLabel(); return t == null ? "" : String(t); }, "") : "";
 
 // Frame in window coordinates (nil view = window), falling back to local frame.
 function windowRect(o) {
@@ -91,25 +95,78 @@ hook("UITabBar", "setItems:animated:",
   (self, orig, items, animated) => orig(filterItems(items), animated));
 hook("UITabBar", "setItems:",
   (self, orig, items) => orig(filterItems(items)));
+// iOS 18+ tab model, if this build has it: filter UITab objects by title.
+const tabBarControllerClass = cls("UITabBarController");
+if (tabBarControllerClass && safe(() => tabBarControllerClass.instancesRespondToSelector_("setTabs:animated:"), false))
+  hook("UITabBarController", "setTabs:animated:",
+    (self, orig, tabs, animated) => orig(filterItems(tabs), animated));
+if (tabBarControllerClass && safe(() => tabBarControllerClass.instancesRespondToSelector_("setTabs:"), false))
+  hook("UITabBarController", "setTabs:",
+    (self, orig, tabs) => orig(filterItems(tabs)));
 
 // The bar was built before injection: find its controller and re-set a
-// filtered list once (after filtering there is nothing hidden left to do).
+// filtered list once. The hooks above cover anything the app re-sets later,
+// so this scan stops after its first success (and never calls a method a
+// responder does not have - that spammed the bridge log in v1.0.0).
+let standardDone = false;
 function fixStandardTabBar() {
-  if (!hiddenTitles().size) return;
+  if (standardDone || !hiddenTitles().size) return;
   for (const bar of views("UITabBar")) {
     let r = safe(() => bar.nextResponder(), null);
     for (let depth = 0; r && depth < 8; depth++) {
-      const vcs = safe(() => r.viewControllers(), null);
-      if (Array.isArray(vcs) && vcs.length) {
-        const kept = filterVCs(vcs);
-        if (kept.length !== vcs.length) {
-          safe(() => r.setViewControllers_animated_(kept, false));
-          log("FanqieLite: tabs now " + kept.map(tabTitleOfVC).join("/"));
+      if (responds(r, "viewControllers")) {
+        const vcs = safe(() => r.viewControllers(), null);
+        if (Array.isArray(vcs) && vcs.length) {
+          const kept = filterVCs(vcs);
+          if (kept.length !== vcs.length) {
+            safe(() => r.setViewControllers_animated_(kept, false));
+            if (responds(r, "setSelectedIndex:")) safe(() => r.setSelectedIndex_(0));
+            log("FanqieLite: tabs now " + kept.map(tabTitleOfVC).join("/"));
+          }
+          standardDone = true;
         }
         break;
       }
       r = safe(() => r.nextResponder(), null);
     }
+    if (standardDone) break;
+  }
+}
+
+// iOS 26 tab bar: filtering viewControllers may leave the buttons on screen
+// (tab groups rebuild them). Hide the buttons themselves, found by their
+// accessibilityLabel / label text inside the UITabBar subtree, and re-lay-out
+// their siblings. Also logs the subtree once, so a surviving tab can be
+// identified by class name from the log alone.
+let barDiagnosed = false;
+function fixTabBarButtons() {
+  const hidden = hiddenTitles();
+  for (const bar of views("UITabBar")) {
+    const diag = [];
+    const containers = new Set();
+    const walk = (o, depth) => {
+      if (depth < 0 || !o) return;
+      const f = frameOf(o);
+      const label = trim(a11yOf(o)) || (clsName(o) === "UILabel" ? trim(textOf(o)) : "");
+      if (!barDiagnosed && diag.length < 80)
+        diag.push(clsName(o) + (f ? "@" + f.map(n => Math.round(n)).join(",") : "") + (label ? ":" + label : ""));
+      if (hidden.has(label) && o !== bar) {
+        // Climb to the button: parent is a wide container (group view / bar).
+        let button = o;
+        for (let d = 0; d < 5; d++) {
+          const parent = superviewOf(button);
+          if (!parent) break;
+          const pf = frameOf(parent);
+          if (!pf || pf[2] >= device.width * 0.6) { if (parent) containers.add(parent); break; }
+          button = parent;
+        }
+        hide(button);
+      }
+      for (const sub of subviewsOf(o)) walk(sub, depth - 1);
+    };
+    walk(bar, 5);
+    if (!barDiagnosed) { barDiagnosed = true; log("FanqieLite: tabbar " + diag.join(" | ")); }
+    for (const container of containers) relayoutBar(container);
   }
 }
 
@@ -122,6 +179,7 @@ function labelTextsIn(o, depth) {
   return out;
 }
 function isTabButton(o) {
+  if (KNOWN_TABS.includes(trim(a11yOf(o)))) return true;
   return labelTextsIn(o, 3).some(t => KNOWN_TABS.includes(t));
 }
 function relayoutBar(bar) {
@@ -282,6 +340,7 @@ function apply() {
   tick++;
   const labels = safe(() => views("UILabel"), []);
   safe(() => fixStandardTabBar());
+  safe(() => fixTabBarButtons());
   safe(() => fixCustomTabBar(labels));
   if (tick % 2 === 1) safe(() => hideAdViews()); // ad views: every other tick
   safe(() => hideAdCards(labels));
@@ -298,6 +357,20 @@ function apply() {
         " adSDK=" + (presentAdClasses.join(",") || "none-found") +
         " hiding=" + [...hiddenTitles()].join("/"));
   }
+  // No known ad SDK class in this build: once, ~12s in, list the view class
+  // names that look ad-related, so the next version can target them by name.
+  if (tick === 9 && !presentAdClasses.length) {
+    const found = new Set();
+    const all = safe(() => views("UIView"), []);
+    for (const v of all.slice(0, 1500)) {
+      const name = clsName(v);
+      if (/(^|[^a-z])Ad|Splash|Banner|Promo|Interstitial|RewardVideo/i.test(name) &&
+          !/Reader|Download|Header|Shadow|Adapter|Loading|Badge/i.test(name)) found.add(name);
+      if (found.size >= 60) break;
+    }
+    log("FanqieLite: adlike scanned=" + Math.min(all.length, 1500) +
+        " classes=" + ([...found].join(",") || "none"));
+  }
 }
 function applyPrefs() {
   for (const turn of loadBlockers) safe(() => turn(!!pref("noAds")));
@@ -305,5 +378,5 @@ function applyPrefs() {
 applyPrefs();
 apply();
 every(1.5, apply);
-onPrefs(() => { restoreAll(); applyPrefs(); apply(); });
+onPrefs(() => { restoreAll(); standardDone = false; applyPrefs(); apply(); });
 onSwitch(on => { if (on) { applyPrefs(); apply(); } else restoreAll(); });

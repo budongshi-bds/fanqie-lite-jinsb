@@ -1,1 +1,58 @@
-{"app":"com.dragon.read","author":"budongshi","description":"番茄小说底栏优化 + 去广告：隐藏底栏「短剧」「福利」，剩余 tab 自动均分排版；拦截开屏/Banner/信息流广告视图，隐藏带「广告」角标的卡片，自动点开屏跳过。激励广告（主动看视频领奖励）不拦截。注入只持续到番茄关闭，冷启动需重新注入；建议与 Surge 番茄模块一起用。","id":"com.budongshi.fanqie-lite","name":"番茄净化 Lite","prefs":[{"default":true,"key":"hideShortDrama","kind":"switch","title":"隐藏底栏「短剧」"},{"default":true,"key":"hideWelfare","kind":"switch","title":"隐藏底栏「福利 / 赚钱」"},{"default":"","key":"hiddenTabs","kind":"text","title":"额外隐藏的底栏（逗号分隔）"},{"default":false,"key":"hideBadge","kind":"switch","title":"隐藏底栏红点"},{"default":true,"key":"noAds","kind":"switch","title":"去广告（开屏 / Banner / 信息流）"},{"default":true,"key":"hideAdCards","kind":"switch","title":"隐藏带「广告」角标的卡片"},{"default":true,"key":"autoSkip","kind":"switch","title":"自动点开屏「跳过」"},{"key":"n1","kind":"note","title":"激励广告不拦截；注入到番茄关闭为止。某个 tab 或广告还在，把 jinsb 日志里 FanqieLite: 开头那行发回来。"}],"section":"Apps","version":"1.0.0"}
+{
+ "app": "com.dragon.read",
+ "author": "budongshi",
+ "description": "番茄小说底栏优化 + 去广告：隐藏底栏「短剧」「福利」，剩余 tab 自动均分排版；拦截开屏/Banner/信息流广告视图，隐藏带「广告」角标的卡片，自动点开屏跳过。激励广告（主动看视频领奖励）不拦截。注入只持续到番茄关闭，冷启动需重新注入；建议与 Surge 番茄模块一起用。",
+ "id": "com.budongshi.fanqie-lite",
+ "name": "番茄净化 Lite",
+ "prefs": [
+  {
+   "default": true,
+   "key": "hideShortDrama",
+   "kind": "switch",
+   "title": "隐藏底栏「短剧」"
+  },
+  {
+   "default": true,
+   "key": "hideWelfare",
+   "kind": "switch",
+   "title": "隐藏底栏「福利 / 赚钱」"
+  },
+  {
+   "default": "",
+   "key": "hiddenTabs",
+   "kind": "text",
+   "title": "额外隐藏的底栏（逗号分隔）"
+  },
+  {
+   "default": false,
+   "key": "hideBadge",
+   "kind": "switch",
+   "title": "隐藏底栏红点"
+  },
+  {
+   "default": true,
+   "key": "noAds",
+   "kind": "switch",
+   "title": "去广告（开屏 / Banner / 信息流）"
+  },
+  {
+   "default": true,
+   "key": "hideAdCards",
+   "kind": "switch",
+   "title": "隐藏带「广告」角标的卡片"
+  },
+  {
+   "default": true,
+   "key": "autoSkip",
+   "kind": "switch",
+   "title": "自动点开屏「跳过」"
+  },
+  {
+   "key": "n1",
+   "kind": "note",
+   "title": "激励广告不拦截；注入到番茄关闭为止。某个 tab 或广告还在，把 jinsb 日志里 FanqieLite: 开头那行发回来。"
+  }
+ ],
+ "section": "Apps",
+ "version": "1.0.1"
+}
