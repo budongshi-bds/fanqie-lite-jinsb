@@ -276,17 +276,24 @@ function fixCustomTabBar(labels) {
 // the rest onto the CYL buttons' frames so look and tap area match.
 // Device-confirmed original tab order (selidx log: 书架 tap = index 3).
 const SS_ORIGINAL_ORDER = ["书城", "短剧", "福利", "书架", "我的"];
+function ssTitleOf(b) {
+  const t = trim(textOfAny(b)) || trim(a11yOf(b));
+  if (KNOWN_TABS.includes(t)) return t;
+  return labelTextsIn(b, 3).find(x => KNOWN_TABS.includes(x)) || t;
+}
+let ssFixing = false;
 function fixSSTabBar() {
+  if (ssFixing) return;
+  ssFixing = true;
+  try { fixSSTabBarInner(); } finally { ssFixing = false; }
+}
+function fixSSTabBarInner() {
   const hidden = hiddenTitles();
   if (!hidden.size) return;
   const buttons = safe(() => views("SSTabBarTextButton"), [])
     .filter(b => { const f = frameOf(b); return f && f[3] > 0; });
   if (!buttons.length) return;
-  const titleOfButton = b => {
-    const t = trim(textOfAny(b)) || trim(a11yOf(b));
-    if (KNOWN_TABS.includes(t)) return t;
-    return labelTextsIn(b, 3).find(x => KNOWN_TABS.includes(x)) || t;
-  };
+  const titleOfButton = ssTitleOf;
   const visible = [];
   for (const b of buttons) {
     if (hidden.has(titleOfButton(b))) hide(b);
@@ -339,6 +346,24 @@ function fixSSTabBar() {
 // SST buttons carry original indices (书城0 短剧1 书架2 福利3 我的4); after
 // filtering only 0/1/2 exist. Intercept the button's action, translate the
 // title to its filtered index, and select it directly.
+// Anti-flash: returning from background, the app unhides/re-lays out the
+// bar and the 1.5s tick fixes it a beat later - visible flash. Force the
+// hidden tabs hidden at the setter, and re-align synchronously on layout.
+if (cls("SSTabBarTextButton")) {
+  hook("SSTabBarTextButton", "setHidden:", (self, orig, value) => {
+    orig(hiddenTitles().has(ssTitleOf(self)) ? true : value);
+  });
+}
+if (cls("SSTabBar")) {
+  hook("SSTabBar", "layoutSubviews", (self, orig) => {
+    orig();
+    safe(() => fixSSTabBar());
+  });
+  hook("SSTabBar", "didMoveToWindow", (self, orig) => {
+    orig();
+    safe(() => fixSSTabBar());
+  });
+}
 let internalSelect = false;
 function selectTab(controller, idx) {
   internalSelect = true;
