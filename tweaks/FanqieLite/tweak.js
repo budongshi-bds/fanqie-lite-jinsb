@@ -262,6 +262,51 @@ function fixCustomTabBar(labels) {
   }
 }
 
+// Fanqie's visual bottom bar is SSTabBar with SSTabBarTextButton children
+// (found in the v1.0.3 bottom diagnostic), laid over the CYLTabBar whose
+// buttons actually receive taps. Hide the unwanted text buttons and align
+// the rest onto the CYL buttons' frames so look and tap area match.
+function fixSSTabBar() {
+  const hidden = hiddenTitles();
+  if (!hidden.size) return;
+  const buttons = safe(() => views("SSTabBarTextButton"), [])
+    .filter(b => { const f = frameOf(b); return f && f[3] > 0; });
+  if (!buttons.length) return;
+  const titleOfButton = b => {
+    const t = trim(textOfAny(b)) || trim(a11yOf(b));
+    if (KNOWN_TABS.includes(t)) return t;
+    return labelTextsIn(b, 3).find(x => KNOWN_TABS.includes(x)) || t;
+  };
+  const visible = [];
+  for (const b of buttons) {
+    if (hidden.has(titleOfButton(b))) hide(b);
+    else visible.push(b);
+  }
+  visible.sort((a, b) => frameOf(a)[0] - frameOf(b)[0]);
+  // Tap targets: _UITabButton frames in window coordinates, deduped by x
+  // (the platter renders the same buttons twice).
+  const targets = [];
+  for (const tb of safe(() => views("_UITabButton"), [])) {
+    const r = windowRect(tb);
+    if (r && r[1] >= device.height - 180 && !targets.some(t => Math.abs(t[0] - r[0]) < 2))
+      targets.push(r);
+  }
+  targets.sort((a, b) => a[0] - b[0]);
+  visible.forEach((b, i) => {
+    const f = frameOf(b);
+    const parent = superviewOf(b);
+    const pr = parent ? windowRect(parent) : null;
+    remember(b);
+    if (targets.length === visible.length && pr) {
+      const t = targets[i];
+      safe(() => b.setFrame_([Math.round(t[0] - pr[0]), Math.round(t[1] - pr[1]), Math.round(t[2]), f[3]]));
+    } else {
+      const slot = device.width / visible.length;
+      safe(() => b.setFrame_([Math.round(slot * i), f[1], Math.round(slot), f[3]]));
+    }
+  });
+}
+
 // ---------- ads: known SDK classes ----------
 const AD_VIEW_CLASSES = [
   "BUSplashAdView", "BUNativeExpressSplashView", "BUNativeExpressBannerView",
@@ -364,6 +409,7 @@ function apply() {
   safe(() => fixStandardTabBar());
   safe(() => fixTabBarButtons());
   safe(() => fixCustomTabBar(labels));
+  safe(() => fixSSTabBar());
   if (tick % 2 === 1) safe(() => hideAdViews()); // ad views: every other tick
   safe(() => hideAdCards(labels));
   safe(() => autoSkip(labels));
