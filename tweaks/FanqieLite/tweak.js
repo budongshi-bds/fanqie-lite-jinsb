@@ -484,6 +484,18 @@ function autoSkip(labels) {
 // button carries a 发表内容 label at the bottom-right (log: @372,721).
 let tick = 0;
 let myExtrasLogged = false;
+// The app re-shows these between ticks (user: 有时候会突然出现一下), so
+// polling alone flashes. Force hidden at the setter and on window attach.
+for (const name of ["SSCommunityPublishButton", "SSMyUserEcommerceBannerView"]) {
+  if (!cls(name)) continue;
+  hook(name, "setHidden:", (self, orig, value) => {
+    orig(pref("hideMyExtras") ? true : value);
+  });
+  hook(name, "didMoveToWindow", (self, orig) => {
+    orig();
+    if (pref("hideMyExtras")) safe(() => self.setHidden_(true));
+  });
+}
 let floatLogged = false;
 function hideMyPageExtras(labels) {
   if (!pref("hideMyExtras")) return;
