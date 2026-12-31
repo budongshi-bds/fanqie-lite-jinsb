@@ -264,7 +264,9 @@ function fixCustomTabBar(labels) {
   }
   for (const bar of bars) {
     if (pref("hideBadge")) hideBadgesIn(bar);
-    relayoutBar(bar);
+    // SSTabBar is aligned by transform in fixSSTabBar; frame relayout here
+    // would fight it (and AutoLayout resets frames on device anyway).
+    if (clsName(bar) !== "SSTabBar") relayoutBar(bar);
   }
 }
 
