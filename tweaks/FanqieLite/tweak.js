@@ -292,7 +292,12 @@ function fixSSTabBar() {
     if (hidden.has(titleOfButton(b))) hide(b);
     else visible.push(b);
   }
-  visible.sort((a, b) => frameOf(a)[0] - frameOf(b)[0]);
+  // Sort by known tab order, NOT frame x: after a while the app re-lays
+  // out the SST buttons and frame order flips (我的/书架/书城 on device),
+  // which would assign targets in reverse. Title order never changes.
+  visible.sort((a, b) =>
+    SS_ORIGINAL_ORDER.indexOf(titleOfButton(a)) -
+    SS_ORIGINAL_ORDER.indexOf(titleOfButton(b)));
   // Taps stay on the SST buttons (the CYL buttons beneath do not receive
   // them - v1.0.7 pass-through made every tab dead). The button hook below
   // remaps original indices to filtered ones.
