@@ -62,12 +62,18 @@ function remember(o) {
   if (k && !touched.has(k)) touched.set(k, { obj: o, frame: frameOf(o), hidden: isHidden(o) });
 }
 function hide(o) { remember(o); safe(() => o.setHidden_(true)); }
+const transformed = new Set();
+const interactionOff = new Set();
 function restoreAll() {
   for (const rec of touched.values()) {
     safe(() => rec.obj.setHidden_(rec.hidden));
     if (rec.frame) safe(() => rec.obj.setFrame_(rec.frame));
   }
   touched.clear();
+  for (const o of transformed) safe(() => o.setTransform_([1, 0, 0, 1, 0, 0]));
+  transformed.clear();
+  for (const o of interactionOff) safe(() => o.setUserInteractionEnabled_(true));
+  interactionOff.clear();
 }
 
 // ---------- bottom bar, standard UIKit path ----------
@@ -283,6 +289,13 @@ function fixSSTabBar() {
     else visible.push(b);
   }
   visible.sort((a, b) => frameOf(a)[0] - frameOf(b)[0]);
+  // The visual layer must not eat taps: its buttons still carry original
+  // indices (书架=2, 我的=4) which no longer exist after filtering.
+  for (const bar of safe(() => views("SSTabBar"), [])) {
+    remember(bar);
+    safe(() => bar.setUserInteractionEnabled_(false));
+    interactionOff.add(bar);
+  }
   // Tap targets: _UITabButton frames in window coordinates, deduped by x
   // (the platter renders the same buttons twice).
   const targets = [];
@@ -292,19 +305,27 @@ function fixSSTabBar() {
       targets.push(r);
   }
   targets.sort((a, b) => a[0] - b[0]);
+  // AutoLayout resets frames immediately (v1.0.4 setFrame did nothing on
+  // device), but it does not touch transform: shift each button sideways
+  // onto its tap target with a translation transform.
+  const diag = [];
   visible.forEach((b, i) => {
-    const f = frameOf(b);
-    const parent = superviewOf(b);
-    const pr = parent ? windowRect(parent) : null;
+    const rect = windowRect(b);
+    if (!rect) return;
     remember(b);
-    if (targets.length === visible.length && pr) {
-      const t = targets[i];
-      safe(() => b.setFrame_([Math.round(t[0] - pr[0]), Math.round(t[1] - pr[1]), Math.round(t[2]), f[3]]));
-    } else {
-      const slot = device.width / visible.length;
-      safe(() => b.setFrame_([Math.round(slot * i), f[1], Math.round(slot), f[3]]));
-    }
+    let targetCenter;
+    if (targets.length === visible.length) targetCenter = targets[i][0] + targets[i][2] / 2;
+    else targetCenter = device.width * (i + 0.5) / visible.length;
+    const dx = Math.round(targetCenter - (rect[0] + rect[2] / 2));
+    safe(() => b.setTransform_([1, 0, 0, 1, dx, 0]));
+    transformed.add(b);
+    diag.push(titleOfButton(b) + " dx=" + dx +
+      " tf=" + JSON.stringify(safe(() => b.transform(), null)));
   });
+  if (!fixSSTabBar.logged) {
+    fixSSTabBar.logged = true;
+    log("FanqieLite: ssalign " + diag.join(" | "));
+  }
 }
 
 // ---------- ads: known SDK classes ----------
