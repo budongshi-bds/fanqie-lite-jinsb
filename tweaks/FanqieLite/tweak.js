@@ -478,8 +478,86 @@ function autoSkip(labels) {
   }
 }
 
-// ---------- run ----------
+// ---------- 我的 page extras: coin card + orange floating button ----------
+// User circled both on 2026-12-31. Log named SSMyUserEcommerceBannerView
+// on that page; text anchors cover it if the class differs. The floating
+// button carries a 发表内容 label at the bottom-right (log: @372,721).
 let tick = 0;
+let myExtrasLogged = false;
+let floatLogged = false;
+function hideMyPageExtras(labels) {
+  if (!pref("hideMyExtras")) return;
+  for (const v of safe(() => views("SSMyUserEcommerceBannerView"), [])) {
+    if (!isHidden(v)) {
+      hide(v);
+      if (!myExtrasLogged) { myExtrasLogged = true; log("FanqieLite: hid SSMyUserEcommerceBannerView"); }
+    }
+  }
+  for (const label of labels) {
+    const t = trim(textOf(label));
+    const rect = windowRect(label);
+    if (!rect) continue;
+    if (t.includes("微信提现") || t.includes("今日专属福利")) {
+      let cur = label, card = null;
+      for (let depth = 0; depth < 8; depth++) {
+        const parent = superviewOf(cur);
+        if (!parent) break;
+        cur = parent;
+        const f = frameOf(cur);
+        if (!f) continue;
+        if (f[2] >= 300 && f[3] >= 60 && f[3] <= 220) card = cur;
+        if (f[3] > 220) break;
+      }
+      if (card && !isHidden(card)) {
+        hide(card);
+        if (!myExtrasLogged) { myExtrasLogged = true; log("FanqieLite: hid coin card " + clsName(card)); }
+      }
+    }
+    if (t === "发表内容" && rect[1] >= device.height - 220) {
+      let cur = label;
+      for (let depth = 0; depth < 6; depth++) {
+        const f = frameOf(cur);
+        if (f && f[2] >= 36 && f[2] <= 110 && f[3] >= 36 && f[3] <= 110) {
+          if (!isHidden(cur)) {
+            hide(cur);
+            if (!floatLogged) { floatLogged = true; log("FanqieLite: hid float " + clsName(cur)); }
+          }
+          break;
+        }
+        const parent = superviewOf(cur);
+        if (!parent) break;
+        cur = parent;
+      }
+    }
+  }
+  // Fallback for the floating button: small square view bottom-right with
+  // a float-like class name; log candidates once if none matched.
+  const cands = [];
+  const walk = (o, depth) => {
+    if (depth < 0 || !o || cands.length >= 20) return;
+    const rect = windowRect(o);
+    if (rect && rect[0] >= device.width - 100 && rect[1] >= device.height - 280 &&
+        rect[1] < device.height - 60 && rect[2] >= 36 && rect[2] <= 100 &&
+        rect[3] >= 36 && rect[3] <= 100 && !isHidden(o)) {
+      cands.push(o);
+    }
+    for (const sub of subviewsOf(o)) walk(sub, depth - 1);
+  };
+  for (const root of safe(() => views("UIWindow"), [])) walk(root, 12);
+  for (const o of cands) {
+    if (/Float|Suspend|Ball|Drag|Entrance/i.test(clsName(o))) {
+      hide(o);
+      if (!floatLogged) { floatLogged = true; log("FanqieLite: hid float " + clsName(o)); }
+    }
+  }
+  if (!floatLogged && cands.length && tick >= 3) {
+    floatLogged = true;
+    log("FanqieLite: floatcand " + cands.map(o =>
+      clsName(o) + "@" + windowRect(o).map(n => Math.round(n)).join(",")).join(" | "));
+  }
+}
+
+// ---------- run ----------
 let diagnosed = false;
 function apply() {
   tick++;
@@ -490,6 +568,7 @@ function apply() {
   safe(() => fixSSTabBar());
   if (tick % 2 === 1) safe(() => hideAdViews()); // ad views: every other tick
   safe(() => hideAdCards(labels));
+  safe(() => hideMyPageExtras(labels));
   safe(() => autoSkip(labels));
   if (!diagnosed) {
     diagnosed = true;

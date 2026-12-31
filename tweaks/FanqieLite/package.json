@@ -43,6 +43,12 @@
   },
   {
    "default": true,
+   "key": "hideMyExtras",
+   "kind": "switch",
+   "title": "隐藏「我的」页金币卡片和悬浮球"
+  },
+  {
+   "default": true,
    "key": "autoSkip",
    "kind": "switch",
    "title": "自动点开屏「跳过」"
@@ -54,5 +60,5 @@
   }
  ],
  "section": "Apps",
- "version": "1.0.12"
+ "version": "1.0.13"
 }
