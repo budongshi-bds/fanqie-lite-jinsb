@@ -332,6 +332,12 @@ function fixSSTabBar() {
 // SST buttons carry original indices (书城0 短剧1 书架2 福利3 我的4); after
 // filtering only 0/1/2 exist. Intercept the button's action, translate the
 // title to its filtered index, and select it directly.
+let internalSelect = false;
+function selectTab(controller, idx) {
+  internalSelect = true;
+  safe(() => controller.setSelectedIndex_(idx));
+  internalSelect = false;
+}
 hook("SSTabBarTextButton", "sendActionsForControlEvents:", (self, orig, events) => {
   const title = trim(textOfAny(self)) || trim(a11yOf(self)) ||
     labelTextsIn(self, 3).find(x => KNOWN_TABS.includes(x)) || "";
@@ -348,12 +354,26 @@ hook("SSTabBarTextButton", "sendActionsForControlEvents:", (self, orig, events) 
         if (found >= 0) target = found;
       }
       log("FanqieLite: sstap " + title + " -> " + target);
-      safe(() => r.setSelectedIndex_(target));
+      selectTab(r, target);
       return;
     }
     r = safe(() => r.nextResponder(), null);
   }
   orig(events); // no controller found: let the app handle it
+});
+// On device the tap never reached sendActionsForControlEvents: (no sstap
+// log), so the SST handler must call setSelectedIndex: with the ORIGINAL
+// index itself. Remap those calls: 0->0, 2->1, 4->2; 1/3 are hidden tabs.
+// CYL buttons receive no taps (v1.0.7), so tap-driven calls are SST's.
+hook("UITabBarController", "setSelectedIndex:", (self, orig, idx) => {
+  if (internalSelect || idx === 0) { orig(idx); return; }
+  const map = { 2: 1, 4: 2 };
+  if (map[idx] !== undefined) {
+    log("FanqieLite: selidx " + idx + " -> " + map[idx]);
+    orig(map[idx]);
+  } else {
+    log("FanqieLite: selidx " + idx + " swallowed");
+  }
 });
 
 // ---------- ads: known SDK classes ----------
