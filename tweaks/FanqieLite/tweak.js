@@ -291,13 +291,9 @@ function fixSSTabBar() {
     else visible.push(b);
   }
   visible.sort((a, b) => frameOf(a)[0] - frameOf(b)[0]);
-  // The visual layer must not eat taps: its buttons still carry original
-  // indices (书架=2, 我的=4) which no longer exist after filtering.
-  for (const bar of safe(() => views("SSTabBar"), [])) {
-    remember(bar);
-    safe(() => bar.setUserInteractionEnabled_(false));
-    interactionOff.add(bar);
-  }
+  // Taps stay on the SST buttons (the CYL buttons beneath do not receive
+  // them - v1.0.7 pass-through made every tab dead). The button hook below
+  // remaps original indices to filtered ones.
   // Tap targets: _UITabButton frames in window coordinates, deduped by x
   // (the platter renders the same buttons twice).
   const targets = [];
@@ -332,6 +328,33 @@ function fixSSTabBar() {
     log("FanqieLite: ssalign " + diag.join(" | "));
   }
 }
+
+// SST buttons carry original indices (书城0 短剧1 书架2 福利3 我的4); after
+// filtering only 0/1/2 exist. Intercept the button's action, translate the
+// title to its filtered index, and select it directly.
+hook("SSTabBarTextButton", "sendActionsForControlEvents:", (self, orig, events) => {
+  const title = trim(textOfAny(self)) || trim(a11yOf(self)) ||
+    labelTextsIn(self, 3).find(x => KNOWN_TABS.includes(x)) || "";
+  const kept = KNOWN_TABS.filter(t => !hiddenTitles().has(t));
+  const idx = kept.indexOf(title);
+  if (idx < 0) return; // hidden tab: swallow
+  let r = safe(() => self.nextResponder(), null);
+  for (let depth = 0; r && depth < 10; depth++) {
+    if (responds(r, "viewControllers") && responds(r, "setSelectedIndex:")) {
+      const vcs = safe(() => r.viewControllers(), null);
+      let target = idx;
+      if (Array.isArray(vcs)) {
+        const found = vcs.findIndex(vc => tabTitleOfVC(vc) === title);
+        if (found >= 0) target = found;
+      }
+      log("FanqieLite: sstap " + title + " -> " + target);
+      safe(() => r.setSelectedIndex_(target));
+      return;
+    }
+    r = safe(() => r.nextResponder(), null);
+  }
+  orig(events); // no controller found: let the app handle it
+});
 
 // ---------- ads: known SDK classes ----------
 const AD_VIEW_CLASSES = [
