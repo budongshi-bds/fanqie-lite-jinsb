@@ -487,6 +487,13 @@ let myExtrasLogged = false;
 let floatLogged = false;
 function hideMyPageExtras(labels) {
   if (!pref("hideMyExtras")) return;
+  // Device log named the orange ball: SSCommunityPublishButton@334,710,44,44
+  for (const v of safe(() => views("SSCommunityPublishButton"), [])) {
+    if (!isHidden(v)) {
+      hide(v);
+      if (!floatLogged) { floatLogged = true; log("FanqieLite: hid float SSCommunityPublishButton"); }
+    }
+  }
   for (const v of safe(() => views("SSMyUserEcommerceBannerView"), [])) {
     if (!isHidden(v)) {
       hide(v);
