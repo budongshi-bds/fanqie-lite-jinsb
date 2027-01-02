@@ -336,9 +336,14 @@ function fixSSTabBarInner() {
     // Cache dx per title after first compute: recomputing from live
     // frames/targets each tick can alternate on device and the bar
     // jitters. A cached dx can only ever re-apply the same shift.
-    if (!(title in ssDxCache))
-      ssDxCache[title] = Math.round(targetCenter - (rect[0] + rect[2] / 2 - curTx));
-    const dx = ssDxCache[title];
+    const computed = Math.round(targetCenter - (rect[0] + rect[2] / 2 - curTx));
+    // Only cache a trustworthy dx: real targets present and a real shift.
+    // Caching a first-tick dx=0 (buttons still carrying the previous
+    // injection's transform) froze the bar at its original positions.
+    if (!(title in ssDxCache) && targets.length === visible.length &&
+        Math.abs(computed) >= 10)
+      ssDxCache[title] = computed;
+    const dx = title in ssDxCache ? ssDxCache[title] : computed;
     if (Math.abs(dx - curTx) > 1) safe(() => b.setTransform_([1, 0, 0, 1, dx, 0]));
     transformed.add(b);
     diag.push(title + " dx=" + dx);
