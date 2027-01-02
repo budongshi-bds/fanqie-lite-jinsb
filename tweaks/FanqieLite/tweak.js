@@ -332,7 +332,7 @@ function fixSSTabBarInner() {
     // out, otherwise each tick recomputes dx=0 and the bar oscillates.
     const curTx = safe(() => b.transform()[4], 0) || 0;
     const dx = Math.round(targetCenter - (rect[0] + rect[2] / 2 - curTx));
-    safe(() => b.setTransform_([1, 0, 0, 1, dx, 0]));
+    if (Math.abs(dx - curTx) > 1) safe(() => b.setTransform_([1, 0, 0, 1, dx, 0]));
     transformed.add(b);
     diag.push(titleOfButton(b) + " dx=" + dx +
       " tf=" + JSON.stringify(safe(() => b.transform(), null)));
@@ -355,10 +355,6 @@ if (cls("SSTabBarTextButton")) {
   });
 }
 if (cls("SSTabBar")) {
-  hook("SSTabBar", "layoutSubviews", (self, orig) => {
-    orig();
-    safe(() => fixSSTabBar());
-  });
   hook("SSTabBar", "didMoveToWindow", (self, orig) => {
     orig();
     safe(() => fixSSTabBar());
@@ -539,7 +535,8 @@ function hideDiscoveredAdViews() {
     const name = clsName(o);
     if (isAdLikeClass(name) && !isHidden(o)) {
       const r = windowRect(o);
-      if (r && r[2] >= 200 && r[3] >= 40 && r[3] <= 760) {
+      if (r && r[2] >= 200 && r[3] >= 40 && r[3] <= 760 &&
+          r[1] < device.height - 100 && !/TabBar/.test(name)) {
         hide(o);
         if (!adViewLogged.has(name)) {
           adViewLogged.add(name);
