@@ -485,7 +485,8 @@ function hideReaderPromo(labels) {
   if (!pref("noAds")) return;
   for (const label of labels) {
     const t = trim(textOf(label));
-    if (t !== "去试玩" && t !== "立即试玩" && t !== "AI互动剧") continue;
+    if (!["去试玩", "立即试玩", "AI互动剧", "立即下载", "点击下载",
+          "马上下载", "立即体验", "免费试玩"].includes(t)) continue;
     let cur = label, card = null;
     for (let depth = 0; depth < 10; depth++) {
       const parent = superviewOf(cur);
@@ -493,7 +494,7 @@ function hideReaderPromo(labels) {
       cur = parent;
       const f = frameOf(cur);
       if (!f) continue;
-      if (f[2] >= 300 && f[3] >= 250 && f[3] <= 720) card = cur;
+      if (f[2] >= 280 && f[3] >= 120 && f[3] <= 720) card = cur;
       if (f[3] > 720) break;
     }
     if (!card) continue;
@@ -517,6 +518,44 @@ function hideReaderPromo(labels) {
       });
     }
   }
+}
+
+// ---------- discovered ad-like views ----------
+// No known ad SDK class exists on device (adSDK=none-found), so discover
+// ad-looking containers in the live hierarchy and hide them. Rewarded
+// video classes are excluded: user-initiated watch-for-reward stays.
+const adViewHooked = new Set();
+const adViewLogged = new Set();
+function isAdLikeClass(name) {
+  if (/Reader|Download|Header|Shadow|Adapter|Loading|Badge|Address|Admin|Advance|Reward/i.test(name)) return false;
+  return /(^|[^a-z])Ad|Splash|Banner|Promo|Interstitial/i.test(name);
+}
+function hideDiscoveredAdViews() {
+  if (!pref("noAds")) return;
+  let visited = 0;
+  const walk = (o, depth) => {
+    if (depth < 0 || !o || visited >= 3000) return;
+    visited++;
+    const name = clsName(o);
+    if (isAdLikeClass(name) && !isHidden(o)) {
+      const r = windowRect(o);
+      if (r && r[2] >= 200 && r[3] >= 40 && r[3] <= 760) {
+        hide(o);
+        if (!adViewLogged.has(name)) {
+          adViewLogged.add(name);
+          log("FanqieLite: hid adview " + name + "@" + r.map(n => Math.round(n)).join(","));
+        }
+        if (!adViewHooked.has(name) && cls(name)) {
+          adViewHooked.add(name);
+          hook(name, "setHidden:", (self, orig, value) => {
+            orig(pref("noAds") ? true : value);
+          });
+        }
+      }
+    }
+    for (const sub of subviewsOf(o)) walk(sub, depth - 1);
+  };
+  for (const root of safe(() => views("UIWindow"), [])) walk(root, 14);
 }
 
 // ---------- splash skip ----------
@@ -664,7 +703,10 @@ function apply() {
   safe(() => fixTabBarButtons());
   safe(() => fixCustomTabBar(labels));
   safe(() => fixSSTabBar());
-  if (tick % 2 === 1) safe(() => hideAdViews()); // ad views: every other tick
+  if (tick % 2 === 1) {
+    safe(() => hideAdViews());
+    safe(() => hideDiscoveredAdViews());
+  }
   safe(() => hideAdCards(labels));
   safe(() => hideMyPageExtras(labels));
   safe(() => hideReaderPromo(labels));
