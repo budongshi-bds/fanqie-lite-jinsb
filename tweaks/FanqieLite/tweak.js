@@ -282,6 +282,7 @@ function ssTitleOf(b) {
   return labelTextsIn(b, 3).find(x => KNOWN_TABS.includes(x)) || t;
 }
 let ssFixing = false;
+const ssDxCache = {};
 function fixSSTabBar() {
   if (ssFixing) return;
   ssFixing = true;
@@ -322,6 +323,7 @@ function fixSSTabBarInner() {
   // onto its tap target with a translation transform.
   const diag = [];
   visible.forEach((b, i) => {
+    const title = titleOfButton(b);
     const rect = windowRect(b);
     if (!rect) return;
     remember(b);
@@ -331,15 +333,20 @@ function fixSSTabBarInner() {
     // windowRect already includes the current transform; subtract it back
     // out, otherwise each tick recomputes dx=0 and the bar oscillates.
     const curTx = safe(() => b.transform()[4], 0) || 0;
-    const dx = Math.round(targetCenter - (rect[0] + rect[2] / 2 - curTx));
+    // Cache dx per title after first compute: recomputing from live
+    // frames/targets each tick can alternate on device and the bar
+    // jitters. A cached dx can only ever re-apply the same shift.
+    if (!(title in ssDxCache))
+      ssDxCache[title] = Math.round(targetCenter - (rect[0] + rect[2] / 2 - curTx));
+    const dx = ssDxCache[title];
     if (Math.abs(dx - curTx) > 1) safe(() => b.setTransform_([1, 0, 0, 1, dx, 0]));
     transformed.add(b);
-    diag.push(titleOfButton(b) + " dx=" + dx +
-      " tf=" + JSON.stringify(safe(() => b.transform(), null)));
+    diag.push(title + " dx=" + dx);
   });
-  if (!fixSSTabBar.logged) {
-    fixSSTabBar.logged = true;
-    log("FanqieLite: ssalign " + diag.join(" | "));
+  const diagStr = diag.join(" | ");
+  if (fixSSTabBar.lastDiag !== diagStr) {
+    fixSSTabBar.lastDiag = diagStr;
+    log("FanqieLite: ssalign " + diagStr);
   }
 }
 
