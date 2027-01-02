@@ -476,6 +476,49 @@ function hideAdCards(labels) {
   }
 }
 
+// ---------- reader promo card (AI互动剧「去试玩」整页卡) ----------
+// 2027-01-02 user screenshot: full-page promo card inside the reader.
+// Anchor on the button text, climb to the card container, hide it.
+const readerPromoHooked = new Set();
+let readerPromoLogged = false;
+function hideReaderPromo(labels) {
+  if (!pref("noAds")) return;
+  for (const label of labels) {
+    const t = trim(textOf(label));
+    if (t !== "去试玩" && t !== "立即试玩" && t !== "AI互动剧") continue;
+    let cur = label, card = null;
+    for (let depth = 0; depth < 10; depth++) {
+      const parent = superviewOf(cur);
+      if (!parent) break;
+      cur = parent;
+      const f = frameOf(cur);
+      if (!f) continue;
+      if (f[2] >= 300 && f[3] >= 250 && f[3] <= 720) card = cur;
+      if (f[3] > 720) break;
+    }
+    if (!card) continue;
+    if (!isHidden(card)) {
+      hide(card);
+      if (!readerPromoLogged) {
+        readerPromoLogged = true;
+        const r = windowRect(card);
+        log("FanqieLite: hid reader promo " + clsName(card) +
+            (r ? "@" + r.map(n => Math.round(n)).join(",") : ""));
+      }
+    }
+    // Anti-flash: force-hide at the setter, but only for promo-looking
+    // classes - never generic containers that normal pages reuse.
+    const name = clsName(card);
+    if (/Ad|Promo|Banner|Interact|Drama|Game/i.test(name) &&
+        !readerPromoHooked.has(name) && cls(name)) {
+      readerPromoHooked.add(name);
+      hook(name, "setHidden:", (self, orig, value) => {
+        orig(pref("noAds") ? true : value);
+      });
+    }
+  }
+}
+
 // ---------- splash skip ----------
 const tappedAt = new Map();
 function autoSkip(labels) {
@@ -624,6 +667,7 @@ function apply() {
   if (tick % 2 === 1) safe(() => hideAdViews()); // ad views: every other tick
   safe(() => hideAdCards(labels));
   safe(() => hideMyPageExtras(labels));
+  safe(() => hideReaderPromo(labels));
   safe(() => autoSkip(labels));
   if (!diagnosed) {
     diagnosed = true;
