@@ -283,6 +283,7 @@ function ssTitleOf(b) {
 }
 let ssFixing = false;
 const ssDxCache = {};
+const cylDxCache = {};
 function fixSSTabBar() {
   if (ssFixing) return;
   ssFixing = true;
@@ -349,6 +350,32 @@ function fixSSTabBarInner() {
     transformed.add(b);
     diag.push(title + " dx=" + dx);
   });
+  // The CYL layer is visible now too (5 slots, buttons at 0/3/4), so
+  // shift its buttons to the same even centers. Duplicated platter
+  // copies share the title and get the same cached dx.
+  const cylDiag = [];
+  for (const tb of safe(() => views("_UITabButton"), [])) {
+    const title = labelTextsIn(tb, 3).find(x => SS_ORIGINAL_ORDER.includes(x));
+    if (!title || hiddenTitles().has(title)) continue;
+    const r = windowRect(tb);
+    if (!r || r[1] < device.height - 180) continue;
+    const idx = visible.findIndex(b => titleOfButton(b) === title);
+    if (idx < 0) continue;
+    const target = device.width * (idx + 0.5) / visible.length;
+    const curTx = safe(() => tb.transform()[4], 0) || 0;
+    const computed = Math.round(target - (r[0] + r[2] / 2 - curTx));
+    if (!(title in cylDxCache) && Math.abs(computed) >= 10)
+      cylDxCache[title] = computed;
+    const dx = title in cylDxCache ? cylDxCache[title] : computed;
+    if (Math.abs(dx - curTx) > 1) safe(() => tb.setTransform_([1, 0, 0, 1, dx, 0]));
+    transformed.add(tb);
+    if (!cylDiag.some(d => d.startsWith(title))) cylDiag.push(title + " dx=" + dx);
+  }
+  const cylStr = cylDiag.join(" | ");
+  if (cylStr && fixSSTabBar.lastCyl !== cylStr) {
+    fixSSTabBar.lastCyl = cylStr;
+    log("FanqieLite: cylalign " + cylStr);
+  }
   const diagStr = diag.join(" | ");
   if (fixSSTabBar.lastDiag !== diagStr) {
     fixSSTabBar.lastDiag = diagStr;
