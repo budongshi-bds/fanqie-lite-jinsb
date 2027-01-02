@@ -327,9 +327,11 @@ function fixSSTabBarInner() {
     const rect = windowRect(b);
     if (!rect) return;
     remember(b);
-    let targetCenter;
-    if (targets.length === visible.length) targetCenter = targets[i][0] + targets[i][2] / 2;
-    else targetCenter = device.width * (i + 0.5) / visible.length;
+    // Even centers, NOT the CYL button frames: on device the CYL layer
+    // now keeps 5 slots (buttons at x 4/196/260 in a 348-wide platter),
+    // so aligning to it leaves the hidden tabs' blanks in place, and its
+    // platter width flips between layouts, which made dx alternate.
+    const targetCenter = device.width * (i + 0.5) / visible.length;
     // windowRect already includes the current transform; subtract it back
     // out, otherwise each tick recomputes dx=0 and the bar oscillates.
     const curTx = safe(() => b.transform()[4], 0) || 0;
@@ -340,8 +342,7 @@ function fixSSTabBarInner() {
     // Only cache a trustworthy dx: real targets present and a real shift.
     // Caching a first-tick dx=0 (buttons still carrying the previous
     // injection's transform) froze the bar at its original positions.
-    if (!(title in ssDxCache) && targets.length === visible.length &&
-        Math.abs(computed) >= 10)
+    if (!(title in ssDxCache) && Math.abs(computed) >= 10)
       ssDxCache[title] = computed;
     const dx = title in ssDxCache ? ssDxCache[title] : computed;
     if (Math.abs(dx - curTx) > 1) safe(() => b.setTransform_([1, 0, 0, 1, dx, 0]));
